@@ -1,0 +1,559 @@
+<meta name='viewport' content='width=device-width, initial-scale=1'/><!DOCTYPE html>
+<html lang="fa">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>شکار در تایگا - خون‌آشام گرسنه</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        body {
+            background: #0a0a14;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            overflow: hidden;
+            font-family: 'Georgia', serif;
+        }
+        #gameContainer {
+            position: relative;
+            border: 3px solid #1a3a1a;
+            box-shadow: 0 0 40px rgba(100, 150, 255, 0.3);
+        }
+        canvas {
+            display: block;
+            background: #0a0a18;
+        }
+        #ui {
+            position: absolute;
+            top: 15px;
+            left: 15px;
+            color: white;
+            font-size: 18px;
+            pointer-events: none;
+            text-shadow: 0 0 10px black;
+            z-index: 10;
+            display: flex;
+            gap: 30px;
+        }
+        #ui span {
+            background: rgba(0,0,0,0.5);
+            padding: 5px 15px;
+            border-radius: 20px;
+        }
+        #bloodMeter {
+            color: #ff4444;
+        }
+        #hpMeter {
+            color: #44ff44;
+        }
+        #message {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            color: white;
+            font-size: 28px;
+            text-align: center;
+            pointer-events: none;
+            z-index: 10;
+            text-shadow: 0 0 20px rgba(255,0,0,0.8);
+            opacity: 0;
+            transition: opacity 0.5s;
+        }
+        .controls {
+            position: absolute;
+            bottom: 15px;
+            left: 15px;
+            color: rgba(255,255,255,0.4);
+            font-size: 12px;
+            pointer-events: none;
+            z-index: 10;
+        }
+    </style>
+</head>
+<body>
+    <div id="gameContainer">
+        <canvas id="gameCanvas"></canvas>
+        <div id="ui">
+            <span id="bloodMeter">🩸 خون: ۰</span>
+            <span id="hpMeter">❤️ جان: ۱۰۰</span>
+        </div>
+        <div id="message"></div>
+        <div class="controls">⌨️ A D یا ◄ ► برای حرکت | 📱 لمس و کشیدن روی موبایل</div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+
+        // اندازه بازی
+        const WIDTH = 800;
+        const HEIGHT = 600;
+        canvas.width = WIDTH;
+        canvas.height = HEIGHT;
+
+        // ====== حالت بازی ======
+        let gameActive = true;
+        let blood = 0;
+        let hp = 100;
+        let spawnTimer = 0;
+        let difficultyTimer = 0;
+        let spawnRate = 60; // فریم بین هر اسپاون
+        let gameFrame = 0;
+
+        // ====== خون‌آشام ======
+        const vampire = {
+            x: WIDTH / 2,
+            y: HEIGHT - 100,
+            width: 50,
+            height: 70,
+            speed: 6,
+            moveLeft: false,
+            moveRight: false
+        };
+
+        // ====== آرایه‌های اشیاء ======
+        let bloodDrops = [];
+        let hunters = [];
+        let snowflakes = [];
+        let trees = [];
+
+        // ====== درختان پس‌زمینه ======
+        function initTrees() {
+            trees = [];
+            for (let i = 0; i < 12; i++) {
+                trees.push({
+                    x: i * 75 + Math.random() * 30,
+                    y: HEIGHT - 120 - Math.random() * 40,
+                    width: 30 + Math.random() * 20,
+                    height: 80 + Math.random() * 60,
+                    shade: Math.random() * 0.3
+                });
+            }
+        }
+
+        // ====== برف ======
+        function initSnow() {
+            snowflakes = [];
+            for (let i = 0; i < 60; i++) {
+                snowflakes.push({
+                    x: Math.random() * WIDTH,
+                    y: Math.random() * HEIGHT,
+                    size: 1 + Math.random() * 3,
+                    speed: 0.5 + Math.random() * 2,
+                    opacity: 0.3 + Math.random() * 0.5
+                });
+            }
+        }
+
+        // ====== اسپاون قطره خون ======
+        function spawnBlood() {
+            bloodDrops.push({
+                x: Math.random() * (WIDTH - 30) + 15,
+                y: -30,
+                width: 15,
+                height: 20,
+                speed: 2 + Math.random() * 4,
+                value: 10
+            });
+        }
+
+        // ====== اسپاون شکارچی ======
+        function spawnHunter() {
+            hunters.push({
+                x: Math.random() * (WIDTH - 40) + 20,
+                y: -50,
+                width: 30,
+                height: 50,
+                speed: 1.5 + Math.random() * 3
+            });
+        }
+
+        // ====== تشخیص برخورد ======
+        function checkCollision(a, b) {
+            return (
+                a.x < b.x + b.width &&
+                a.x + a.width > b.x &&
+                a.y < b.y + b.height &&
+                a.y + a.height > b.y
+            );
+        }
+
+        // ====== کشیدن خون‌آشام ======
+        function drawVampire() {
+            const v = vampire;
+            
+            // شنل
+            ctx.fillStyle = '#1a1a1a';
+            ctx.beginPath();
+            ctx.moveTo(v.x - 15, v.y + 10);
+            ctx.lineTo(v.x + v.width / 2, v.y - 15);
+            ctx.lineTo(v.x + v.width + 15, v.y + 10);
+            ctx.lineTo(v.x + v.width, v.y + v.height);
+            ctx.lineTo(v.x, v.y + v.height);
+            ctx.closePath();
+            ctx.fill();
+            
+            // بدن
+            ctx.fillStyle = '#2a2a2a';
+            ctx.fillRect(v.x + 5, v.y + 15, v.width - 10, v.height - 15);
+            
+            // سر
+            ctx.fillStyle = '#e8d5c8';
+            ctx.beginPath();
+            ctx.arc(v.x + v.width/2, v.y + 5, 14, 0, Math.PI * 2);
+            ctx.fill();
+            
+            // چشم‌های قرمز
+            ctx.fillStyle = '#ff2200';
+            ctx.beginPath();
+            ctx.arc(v.x + v.width/2 - 6, v.y + 2, 3, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.beginPath();
+            ctx.arc(v.x + v.width/2 + 6, v.y + 2, 3, 0, Math.PI * 2);
+            ctx.fill();
+            
+            // نیش‌ها
+            ctx.fillStyle = '#ffffff';
+            ctx.beginPath();
+            ctx.moveTo(v.x + v.width/2 - 5, v.y + 15);
+            ctx.lineTo(v.x + v.width/2 - 2, v.y + 22);
+            ctx.lineTo(v.x + v.width/2 + 1, v.y + 15);
+            ctx.fill();
+            ctx.beginPath();
+            ctx.moveTo(v.x + v.width/2 + 1, v.y + 15);
+            ctx.lineTo(v.x + v.width/2 + 4, v.y + 22);
+            ctx.lineTo(v.x + v.width/2 + 7, v.y + 15);
+            ctx.fill();
+        }
+
+        // ====== کشیدن قطره خون ======
+        function drawBloodDrop(drop) {
+            ctx.fillStyle = '#cc0000';
+            ctx.shadowColor = '#ff0000';
+            ctx.shadowBlur = 8;
+            ctx.beginPath();
+            // شکل قطره
+            ctx.moveTo(drop.x + drop.width/2, drop.y + drop.height);
+            ctx.bezierCurveTo(
+                drop.x, drop.y + drop.height/2,
+                drop.x, drop.y,
+                drop.x + drop.width/2, drop.y
+            );
+            ctx.bezierCurveTo(
+                drop.x + drop.width, drop.y,
+                drop.x + drop.width, drop.y + drop.height/2,
+                drop.x + drop.width/2, drop.y + drop.height
+            );
+            ctx.fill();
+            ctx.shadowBlur = 0;
+        }
+
+        // ====== کشیدن شکارچی ======
+        function drawHunter(hunter) {
+            // بدن
+            ctx.fillStyle = '#2d5016';
+            ctx.fillRect(hunter.x, hunter.y + 15, hunter.width, hunter.height - 15);
+            
+            // کلاه
+            ctx.fillStyle = '#4a3728';
+            ctx.fillRect(hunter.x - 5, hunter.y + 5, hunter.width + 10, 15);
+            
+            // تفنگ (خط ساده)
+            ctx.strokeStyle = '#333';
+            ctx.lineWidth = 3;
+            ctx.beginPath();
+            ctx.moveTo(hunter.x + hunter.width, hunter.y + 25);
+            ctx.lineTo(hunter.x + hunter.width + 15, hunter.y + 15);
+            ctx.stroke();
+            
+            // صورت
+            ctx.fillStyle = '#d4a574';
+            ctx.beginPath();
+            ctx.arc(hunter.x + hunter.width/2, hunter.y + 10, 8, 0, Math.PI * 2);
+            ctx.fill();
+        }
+
+        // ====== کشیدن درخت ======
+        function drawTree(tree) {
+            // تنه
+            ctx.fillStyle = '#3d2b1f';
+            ctx.fillRect(tree.x, tree.y + 30, tree.width * 0.4, tree.height * 0.5);
+            
+            // برگ‌ها (مثلث‌های روی هم)
+            const greenShade = 20 + tree.shade * 30;
+            ctx.fillStyle = `rgb(${greenShade}, ${40 + tree.shade * 20}, ${greenShade})`;
+            for (let i = 0; i < 3; i++) {
+                ctx.beginPath();
+                const baseY = tree.y + 30 - i * 15;
+                const triWidth = tree.width * (1 - i * 0.25);
+                const triHeight = tree.height * 0.4;
+                ctx.moveTo(tree.x + tree.width * 0.2, baseY - triHeight);
+                ctx.lineTo(tree.x + tree.width * 0.2 - triWidth/2, baseY);
+                ctx.lineTo(tree.x + tree.width * 0.2 + triWidth/2, baseY);
+                ctx.closePath();
+                ctx.fill();
+            }
+        }
+
+        // ====== کشیدن برف ======
+        function drawSnowflakes() {
+            snowflakes.forEach(s => {
+                ctx.fillStyle = `rgba(255, 255, 255, ${s.opacity})`;
+                ctx.beginPath();
+                ctx.arc(s.x, s.y, s.size, 0, Math.PI * 2);
+                ctx.fill();
+            });
+        }
+
+        // ====== کشیدن ماه ======
+        function drawMoon() {
+            ctx.fillStyle = '#fffacd';
+            ctx.shadowColor = '#fffacd';
+            ctx.shadowBlur = 30;
+            ctx.beginPath();
+            ctx.arc(680, 80, 45, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.shadowBlur = 0;
+        }
+
+        // ====== نمایش پیام وسط صفحه ======
+        function showMessage(text, duration = 2000) {
+            const msgDiv = document.getElementById('message');
+            msgDiv.textContent = text;
+            msgDiv.style.opacity = '1';
+            setTimeout(() => {
+                msgDiv.style.opacity = '0';
+            }, duration);
+        }
+
+        // ====== پایان بازی ======
+        function gameOver() {
+            gameActive = false;
+            const msgDiv = document.getElementById('message');
+            msgDiv.innerHTML = `🦇 تاریکی پیروز شد...<br><span style="font-size:20px;">خون جمع‌آوری شده: ${blood}</span><br><br><span style="font-size:16px; color:#aaa;">برای شروع مجدد کلیک کن</span>`;
+            msgDiv.style.opacity = '1';
+            
+            canvas.addEventListener('click', restartGame, { once: true });
+        }
+
+        function restartGame() {
+            blood = 0;
+            hp = 100;
+            gameActive = true;
+            gameFrame = 0;
+            spawnRate = 60;
+            bloodDrops = [];
+            hunters = [];
+            vampire.x = WIDTH / 2;
+            vampire.moveLeft = false;
+            vampire.moveRight = false;
+            document.getElementById('message').style.opacity = '0';
+            updateUI();
+        }
+
+        // ====== به‌روزرسانی UI ======
+        function updateUI() {
+            document.getElementById('bloodMeter').textContent = `🩸 خون: ${blood}`;
+            document.getElementById('hpMeter').textContent = `❤️ جان: ${hp}`;
+        }
+
+        // ====== حلقه اصلی بازی ======
+        function gameLoop() {
+            if (!gameActive) {
+                // فقط برف رو آپدیت کن
+                snowflakes.forEach(s => {
+                    s.y += s.speed;
+                    if (s.y > HEIGHT) { s.y = -5; s.x = Math.random() * WIDTH; }
+                });
+                drawAll();
+                requestAnimationFrame(gameLoop);
+                return;
+            }
+
+            gameFrame++;
+            
+            // ----- حرکت خون‌آشام -----
+            if (vampire.moveLeft) vampire.x -= vampire.speed;
+            if (vampire.moveRight) vampire.x += vampire.speed;
+            // محدود به صفحه
+            if (vampire.x < 0) vampire.x = 0;
+            if (vampire.x > WIDTH - vampire.width) vampire.x = WIDTH - vampire.width;
+
+            // ----- اسپاون -----
+            spawnTimer++;
+            if (spawnTimer >= spawnRate) {
+                spawnTimer = 0;
+                if (Math.random() < 0.7) {
+                    spawnBlood();
+                } else {
+                    spawnHunter();
+                }
+            }
+
+            // ----- افزایش سختی -----
+            difficultyTimer++;
+            if (difficultyTimer > 600 && spawnRate > 20) {
+                difficultyTimer = 0;
+                spawnRate -= 5;
+            }
+
+            // ----- حرکت قطره‌های خون -----
+            bloodDrops.forEach((drop, index) => {
+                drop.y += drop.speed;
+                
+                // برخورد با خون‌آشام
+                if (checkCollision(vampire, drop)) {
+                    blood += drop.value;
+                    bloodDrops.splice(index, 1);
+                    updateUI();
+                    if (blood % 50 === 0) {
+                        showMessage(`🩸 ${blood} خون جمع کردی!`);
+                    }
+                }
+                // خروج از صفحه
+                else if (drop.y > HEIGHT) {
+                    bloodDrops.splice(index, 1);
+                }
+            });
+
+            // ----- حرکت شکارچی‌ها -----
+            hunters.forEach((hunter, index) => {
+                hunter.y += hunter.speed;
+                
+                // برخورد با خون‌آشام
+                if (checkCollision(vampire, hunter)) {
+                    hp -= 25;
+                    hunters.splice(index, 1);
+                    updateUI();
+                    showMessage('💔 ضربه خوردی!');
+                    
+                    if (hp <= 0) {
+                        hp = 0;
+                        updateUI();
+                        gameOver();
+                        return;
+                    }
+                }
+                // خروج از صفحه
+                else if (hunter.y > HEIGHT) {
+                    hunters.splice(index, 1);
+                }
+            });
+
+            // ----- حرکت برف -----
+            snowflakes.forEach(s => {
+                s.y += s.speed;
+                if (s.y > HEIGHT) {
+                    s.y = -5;
+                    s.x = Math.random() * WIDTH;
+                }
+            });
+
+            // ----- کشیدن همه چیز -----
+            drawAll();
+            
+            requestAnimationFrame(gameLoop);
+        }
+
+        function drawAll() {
+            // پاک کردن صفحه
+            ctx.clearRect(0, 0, WIDTH, HEIGHT);
+            
+            // پس‌زمینه آسمان
+            const gradient = ctx.createLinearGradient(0, 0, 0, HEIGHT);
+            gradient.addColorStop(0, '#0a0a20');
+            gradient.addColorStop(0.5, '#0f0f2a');
+            gradient.addColorStop(1, '#1a1a30');
+            ctx.fillStyle = gradient;
+            ctx.fillRect(0, 0, WIDTH, HEIGHT);
+            
+            // ماه
+            drawMoon();
+            
+            // درختان
+            trees.forEach(t => drawTree(t));
+            
+            // برف
+            drawSnowflakes();
+            
+            // قطره‌های خون
+            bloodDrops.forEach(d => drawBloodDrop(d));
+            
+            // شکارچی‌ها
+            hunters.forEach(h => drawHunter(h));
+            
+            // خون‌آشام
+            drawVampire();
+            
+            // زمین برفی
+            ctx.fillStyle = '#1a1a2e';
+            ctx.fillRect(0, HEIGHT - 20, WIDTH, 20);
+            ctx.fillStyle = 'rgba(255,255,255,0.1)';
+            ctx.fillRect(0, HEIGHT - 22, WIDTH, 2);
+        }
+
+        // ====== کنترل‌ها ======
+        // کیبورد
+        document.addEventListener('keydown', (e) => {
+            if (e.key === 'a' || e.key === 'A' || e.key === 'ArrowLeft') {
+                vampire.moveLeft = true;
+            }
+            if (e.key === 'd' || e.key === 'D' || e.key === 'ArrowRight') {
+                vampire.moveRight = true;
+            }
+        });
+
+        document.addEventListener('keyup', (e) => {
+            if (e.key === 'a' || e.key === 'A' || e.key === 'ArrowLeft') {
+                vampire.moveLeft = false;
+            }
+            if (e.key === 'd' || e.key === 'D' || e.key === 'ArrowRight') {
+                vampire.moveRight = false;
+            }
+        });
+
+        // تاچ و موس (برای موبایل)
+        canvas.addEventListener('touchmove', (e) => {
+            e.preventDefault();
+            const rect = canvas.getBoundingClientRect();
+            const touchX = e.touches[0].clientX - rect.left;
+            const scaleX = WIDTH / rect.width;
+            const gameX = touchX * scaleX;
+            
+            vampire.x = gameX - vampire.width / 2;
+            if (vampire.x < 0) vampire.x = 0;
+            if (vampire.x > WIDTH - vampire.width) vampire.x = WIDTH - vampire.width;
+        });
+
+        canvas.addEventListener('mousemove', (e) => {
+            if (e.buttons === 1) { // فقط وقتی کلیک نگه داشته شده
+                const rect = canvas.getBoundingClientRect();
+                const mouseX = e.clientX - rect.left;
+                const scaleX = WIDTH / rect.width;
+                const gameX = mouseX * scaleX;
+                
+                vampire.x = gameX - vampire.width / 2;
+                if (vampire.x < 0) vampire.x = 0;
+                if (vampire.x > WIDTH - vampire.width) vampire.x = WIDTH - vampire.width;
+            }
+        });
+
+        // ====== شروع بازی ======
+        function startGame() {
+            initTrees();
+            initSnow();
+            updateUI();
+            showMessage('🦇 شکار را آغاز کن!', 1500);
+            gameLoop();
+        }
+
+        startGame();
+    </script>
+</body>
+</html>
